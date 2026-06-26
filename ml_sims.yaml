@@ -1,0 +1,12 @@
+# RMDC26 ml Tier - Multi-Simulation Config
+
+gulls_stars_dir: /fs/project/gaudi.1/aass/synthpop_cats/Huston2024_surot2d_binaries_V2
+sources_file: binary_gulls_surot2d_H2024_V2.sources
+output: RMDC26_ML_Data.parquet
+
+
+simulations:
+  - name: RMDC26_SINGLE
+    dir: /fs/project/gaudi.1/RMDC26/ML_Sims/RMDC26_SINGLE_ML/RMDC26_SINGLE/lc/test
+    hdf5:
+      - /fs/project/gaudi.1/RMDC26/ML_Sims/RMDC26_SINGLE_ML/RMDC26_SINGLE/analysis/RMDC26_SINGLE.out.hdf5
