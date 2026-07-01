@@ -24,6 +24,7 @@
 #SBATCH --array=0-15                   # 16 workers (0..15); edit to match N_WORKERS
 
 set -e
+export HDF5_USE_FILE_LOCKING=FALSE
 mkdir -p logs sanity_plots
 
 N_WORKERS=16                           # Must match --array=0-<N_WORKERS-1> above

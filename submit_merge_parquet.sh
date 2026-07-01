@@ -20,7 +20,7 @@
 #SBATCH --ntasks-per-node=1
 #SBATCH --cpus-per-task=1
 #SBATCH --mem=64G
-#SBATCH --time=00:30:00
+#SBATCH --time=04:00:00
 
 set -e
 mkdir -p logs
