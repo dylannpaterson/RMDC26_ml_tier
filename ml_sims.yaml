@@ -3,10 +3,28 @@
 gulls_stars_dir: /fs/project/gaudi.1/aass/synthpop_cats/Huston2024_surot2d_binaries_V2
 sources_file: binary_gulls_surot2d_H2024_V2.sources
 output: RMDC26_ML_Data.parquet
+meta_cols: metadata_columns.txt
+sample_limit: 256
 
 
 simulations:
-  - name: RMDC26_SINGLE
-    dir: /fs/project/gaudi.1/RMDC26/ML_Sims/RMDC26_SINGLE_ML/RMDC26_SINGLE/lc/test
+  - name: RMDC26_1S1L_ML
+    dir: /fs/project/gaudi.1/RMDC26/ML_Sims/RMDC26_SINGLE_ML/RMDC26_SINGLE/lc
     hdf5:
       - /fs/project/gaudi.1/RMDC26/ML_Sims/RMDC26_SINGLE_ML/RMDC26_SINGLE/analysis/RMDC26_SINGLE.out.hdf5
+    gulls_stars_dir: /fs/project/gaudi.1/aass/synthpop_cats/Huston2023_surot2d
+    sources_file: gulls_surot2d_H2023.sources
+
+  - name: RMDC26_1S2L_ML
+    dir: /fs/project/gaudi.1/RMDC26/ML_Sims/RMDC26_CPSQ600100_ML/lc
+    hdf5:
+      - /fs/project/gaudi.1/RMDC26/ML_Sims/RMDC26_CPSQ600100_ML/analysis/RMDC26_CPSQ600100_ML.out.hdf5
+    gulls_stars_dir: /fs/project/gaudi.1/aass/synthpop_cats/Huston2023_surot2d
+    sources_file: gulls_surot2d_H2023.sources
+
+  - name: RMDC26_2S2L_ML
+    dir: /fs/project/gaudi.1/RMDC26/ML_Sims/RMDC26_CPSQ610100_ML/lc
+    hdf5:
+      - /fs/project/gaudi.1/RMDC26/ML_Sims/RMDC26_CPSQ610100_ML/analysis/RMDC26_CPSQ610100_ML.out.hdf5
+    gulls_stars_dir: /fs/project/gaudi.1/aass/synthpop_cats/Huston2024_surot2d_binaries_V2
+    sources_file: binary_gulls_surot2d_H2024_V2.sources

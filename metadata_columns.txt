@@ -1,0 +1,99 @@
+# Essential Metadata Columns to Keep
+# Format: One column name per line
+# Columns not listed here will be dropped unless they are dynamically added (e.g., extinction)
+
+# Identifiers
+name
+event_id
+sim_label
+SubRun
+Field
+EventID
+
+# Weights and Quality
+final_weight
+ObsGroup_0_chi2
+
+# Event Parameters
+t0lens1
+tE_ref
+tE_helio
+u0lens1
+rho
+piE
+piEE
+piEN
+piEll
+piErp
+rE
+thetaE
+ra_deg
+dec_deg
+galactic_l
+galactic_b
+
+# Source Flux Fractions (Roman)
+fs_F146
+fs_F087
+fs_F213
+fs2_F146
+fs2_F087
+fs2_F213
+
+# Roman-specific Magnitudes (Lens and Source)
+Lens_F146
+Lens_F087
+Lens_F213
+Source_F146
+Source_F087
+Source_F213
+Source2_F146
+Source2_F087
+Source2_F213
+
+# Binary Source Parameters (Primary)
+Source_Is_Binary
+Source_q
+Source_combined_logP
+Source_total_mass
+
+# Source 2 Geometry/Orbit
+Source2_rho
+Source2_s
+Source2_alpha
+Source2_inc
+Source2_phase
+
+# Planet Parameters (kept for non-SINGLE sims)
+Planet_mass
+Planet_q
+Planet_s
+Planet_period
+Planet_semimajoraxis
+Planet_orbphase
+Planet_inclination
+
+# Other useful params
+# Lens
+Lens_Mass
+Lens_Dist
+Lens_Teff
+Lens_logg
+Lens_Fe_H
+
+# Source 1
+Source_Mass
+Source_Dist
+Source_Teff
+Source_logg
+Source_Fe_H
+
+# Source 2
+Source2_Mass
+Source2_Dist
+Source2_Teff
+Source2_logg
+Source2_Fe_H
+
+# Quality Flags
+is_out_of_season

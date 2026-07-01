@@ -261,51 +261,56 @@ def load_lightcurve(filename):
         warnings.simplefilter("ignore", pd.errors.ParserWarning)
         buf = io.StringIO("".join(data_lines))
 
-        if has_header:
-            lc = pd.read_csv(buf, sep=r'\s+', engine='python')
-        else:
-            lc = pd.read_csv(buf, sep=r'\s+', header=None, engine='python')
+        try:
+            if has_header:
+                lc = pd.read_csv(buf, sep=r'\s+', engine='python', on_bad_lines='skip')
+            else:
+                lc = pd.read_csv(buf, sep=r'\s+', header=None, engine='python', on_bad_lines='skip')
+        except TypeError:
+            # Fallback for older pandas versions
+            buf.seek(0)
+            if has_header:
+                lc = pd.read_csv(buf, sep=r'\s+', engine='python', error_bad_lines=False, warn_bad_lines=False)
+            else:
+                lc = pd.read_csv(buf, sep=r'\s+', header=None, engine='python', error_bad_lines=False, warn_bad_lines=False)
 
-            col_map = {
-                0: "Simulation_time",
-                1: "measured_relative_flux",
-                2: "measured_relative_flux_error",
-                3: "true_relative_flux",
-                4: "true_relative_flux_error",
-                5: "observatory_code",
-                6: "saturation_flag",
-                7: "best_single_lens_fit"
-            }
+        col_map = {
+            0: "Simulation_time",
+            1: "measured_relative_flux",
+            2: "measured_relative_flux_error",
+            3: "true_relative_flux",
+            4: "true_relative_flux_error",
+            5: "observatory_code",
+            6: "saturation_flag",
+            7: "best_single_lens_fit"
+        }
 
-            bjd_col_idx = None
-            for col in lc.columns:
-                if pd.api.types.is_numeric_dtype(lc[col]):
-                    if lc[col].median() > 1_000_000:
-                        bjd_col_idx = col
-                        break
+        col_map[17] = "parallax_shift_x"
+        col_map[18] = "parallax_shift_y"
+        col_map[19] = "parallax_shift_z"
 
-            if bjd_col_idx is None and 10 in lc.columns:
-                bjd_col_idx = 10
+        lc.rename(columns=col_map, inplace=True)
 
-            if bjd_col_idx is not None:
-                col_map[bjd_col_idx] = "BJD"
+        # Strictly look for BJD/bjd columns by name
+        if "BJD" not in lc.columns and "bjd" not in lc.columns:
+            sim_time_col = None
+            for possible_col in ["Simulation_time", "Simulation Time", "time", 0]:
+                if possible_col in lc.columns:
+                    sim_time_col = possible_col
+                    break
+            if sim_time_col is not None:
+                lc["bjd"] = pd.to_numeric(lc[sim_time_col], errors='coerce').astype(float) + 2461406.5
 
-            col_map[17] = "parallax_shift_x"
-            col_map[18] = "parallax_shift_y"
-            col_map[19] = "parallax_shift_z"
+        for col in ["parallax_shift_x", "parallax_shift_y", "parallax_shift_z"]:
+            if col in lc.columns:
+                lc[col] = pd.to_numeric(lc[col], errors='coerce').astype(float)
 
-            lc.rename(columns=col_map, inplace=True)
-
+        # Correct for known bug in some simulations where parallax shifts are 3x too large
+        if "parallax_shift_x" in lc.columns and "parallax_shift_y" in lc.columns:
+            mask = (lc["parallax_shift_x"]**2 + lc["parallax_shift_y"]**2) > 3
             for col in ["parallax_shift_x", "parallax_shift_y", "parallax_shift_z"]:
                 if col in lc.columns:
-                    lc[col] = pd.to_numeric(lc[col], errors='coerce').astype(float)
-
-            # Correct for known bug in some simulations where parallax shifts are 3x too large
-            if "parallax_shift_x" in lc.columns and "parallax_shift_y" in lc.columns:
-                mask = (lc["parallax_shift_x"]**2 + lc["parallax_shift_y"]**2) > 3
-                for col in ["parallax_shift_x", "parallax_shift_y", "parallax_shift_z"]:
-                    if col in lc.columns:
-                        lc.loc[mask, col] = lc.loc[mask, col] / 3.0
+                    lc.loc[mask, col] = lc.loc[mask, col] / 3.0
 
     return lc, lc_params
 
@@ -832,6 +837,8 @@ def main():
                     filter_df=_worker_hdf_filter,
                     inf_filter_col=q_col,
                 )
+                # Set MultiIndex for O(1) lookups in the loop
+                df_out = df_out.set_index(['SubRun', 'Field', 'EventID'], drop=False)
                 hdf_file_cache[hdf_p] = df_out
                 sim_event_meta = df_out
                 log_mem(f"after HDF5 load ({len(df_out):,} rows)")
@@ -879,31 +886,26 @@ def main():
                 try: event_id_query = event_meta['EventID'].dtype.type(event_id)
                 except: pass
             
-            event = event_meta[
-                (event_meta['SubRun'] == subrun_query) &
-                (event_meta['Field'] == field_query) &
-                (event_meta['EventID'] == event_id_query)
-            ]
-            if event.empty: continue
-            event = event.iloc[0]
+            try:
+                # O(1) index lookup is 100x faster than boolean masking over the entire DataFrame
+                event = event_meta.loc[(subrun_query, field_query, event_id_query)]
+                if isinstance(event, pd.DataFrame):
+                    event = event.iloc[0]
+            except KeyError:
+                continue
 
             flatchi2 = event['ObsGroup_0_flatchi2'] if 'ObsGroup_0_flatchi2' in event else 1000.0
             delta_chi2_pspl = event['ObsGroup_0_chi2'] if 'ObsGroup_0_chi2' in event else 500.0
             t0_sim = event['t0lens1']
             is_low_significance, is_out_of_season = flatchi2 < 500, not any(seas_s <= t0_sim <= e for seas_s, e in SEASONS)
 
-            lc, lc_params = load_lightcurve(lc_full_path)
-            if "Source2_x_thE" in lc.columns and "Source_x_thE" in lc.columns:
-                fs2 = lc_params.get("fs2", {})
-                if any(v > 1e-5 for v in fs2.values()) or ( "Source2_relative_flux" in lc.columns and (lc["Source2_relative_flux"] > 1e-5).any()):
-                    thE_mas = 1.0
-                    with open(lc_full_path, "r") as fh:
-                        for line in fh:
-                            if not line.startswith("#"): break
-                            if "#Astrometry_Frame:" in line:
-                                for p in line.split():
-                                    if "thE_mas=" in p: thE_mas = float(p.split("=")[1]); break
-                    if np.sqrt((lc["Source2_x_thE"].iloc[0]-lc["Source_x_thE"].iloc[0])**2 + (lc["Source2_y_thE"].iloc[0]-lc["Source_y_thE"].iloc[0])**2)*thE_mas > 330.0: continue
+            try:
+                lc, lc_params = load_lightcurve(lc_full_path)
+            except Exception as e:
+                print(f"[Warning] Skipping malformed lightcurve file: {lc_full_path} (Error: {e})", flush=True)
+                continue
+            t_offset = 2461406.5
+
 
             anon_name = f"RMDC26_{id_map[sim_idx][row_idx]:06d}"
             event_id_int = int(anon_name.split('_')[1])
@@ -917,7 +919,18 @@ def main():
             lc["is_low_significance"], lc["delta_chi2_pspl"], lc["is_out_of_season"] = is_low_significance, delta_chi2_pspl, is_out_of_season
 
             event_AKs = np.nan
-            if not src_list.empty:
+            # 1. Try to read extinction directly from HDF5 metadata row
+            if 'Source_A_Ks' in event:
+                event_AKs = event['Source_A_Ks']
+            elif 'Source_AKs' in event:
+                event_AKs = event['Source_AKs']
+            elif 'Source_Av' in event:
+                event_AKs = event['Source_Av'] / AV_AKs
+            elif 'Source_A_v' in event:
+                event_AKs = event['Source_A_v'] / AV_AKs
+            
+            # 2. Fallback to catalog nearest-neighbor search if direct extinction is not in HDF5
+            if np.isnan(event_AKs) and not src_list.empty:
                 match_mask = (src_list['field'].astype(str) == str(field))
                 if not match_mask.any():
                     try: match_mask = (src_list['field'].astype(float) == float(field))
@@ -994,9 +1007,12 @@ def main():
                                         event_AKs = cat.loc[nearest_idx, av_col] / AV_AKs
 
             meta_row = event.copy()
+            if 't0lens1' in meta_row:
+                meta_row['t0lens1'] = meta_row['t0lens1'] + t_offset
             meta_row['name'] = anon_name
             meta_row['event_id'] = event_id_int
             meta_row['sim_label'] = s.get('sim_label', s.get('name', 'unknown'))
+            meta_row['is_out_of_season'] = is_out_of_season
             
             # Ensure planet parameters are NULL for SINGLE simulations
             if '1S1L' in str(meta_row.get('sim_label', '')).upper():
@@ -1065,7 +1081,8 @@ def main():
                 
                 # Original Epoch processing logic
                 epoch_cols = ["bjd", "obs_x", "obs_y", "obs_z"]
-                event_epochs = combined_event_df[epoch_cols].drop_duplicates()
+                # Fill nan with 0.0 to prevent nan != nan KeyErrors when matching tuples in python dictionary
+                event_epochs = combined_event_df[epoch_cols].fillna(0.0).drop_duplicates()
                 # Vectorised: convert to numpy tuples in bulk, far faster than apply(tuple, axis=1)
                 epoch_tuples = list(map(tuple, event_epochs.values))
                 for e_tuple, (_, e_row) in zip(epoch_tuples, event_epochs.iterrows()):
@@ -1075,7 +1092,7 @@ def main():
                         next_epoch_id += 1
 
                 # Map epoch_id back to all rows using vectorised numpy tuple conversion
-                all_epoch_tuples = list(map(tuple, combined_event_df[epoch_cols].values))
+                all_epoch_tuples = list(map(tuple, combined_event_df[epoch_cols].fillna(0.0).values))
                 combined_event_df["epoch_id"] = [global_epoch_map[t] for t in all_epoch_tuples]
                 combined_event_df["event_id"] = event_id_int
                 obs_buffer.append(combined_event_df[out_cols])
