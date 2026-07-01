@@ -1,6 +1,20 @@
 import os
 os.environ["HDF5_USE_FILE_LOCKING"] = "FALSE"
 
+"""
+format_to_parquet.py
+--------------------
+Main simulation processing script that parses raw GULLS HDF5 catalogs and individual
+lightcurve files (.lc), normalizes them, and formats them into a high-performance 
+triple-table schema (Observations, Metadata, Epochs).
+
+Designed to be executed in parallel as a SLURM cluster array job. Each worker process:
+1. Loads a segment of the event manifest based on its task ID.
+2. Reads the relevant events from the HDF5 catalog and the corresponding individual lightcurves.
+3. Decodes binary-source parameters, applies out-of-season calculations, and constructs an epoch mapping.
+4. Outputs partial Parquet files for observations, metadata, and epochs.
+"""
+
 import argparse
 import gc
 import io
@@ -315,6 +329,14 @@ def load_lightcurve(filename):
     return lc, lc_params
 
 def calc_mag(flux, flux_err, ms, fs):
+    """Calculate magnitudes and symmetric magnitude errors from fluxes.
+
+    Parameters:
+        flux: Array of source fluxes.
+        flux_err: Array of flux uncertainties.
+        ms: Baseline star magnitude (system parameter).
+        fs: Source flux fraction parameter.
+    """
     f_safe = np.maximum(flux, 1e-5)
     m0 = ms + 2.5*np.log10(fs)
     mag = m0 - 2.5*np.log10(f_safe)
@@ -322,6 +344,11 @@ def calc_mag(flux, flux_err, ms, fs):
     return mag, mag_err
 
 def calc_shifted_mag(flux, flux_err, ms, fs):
+    """Calculate magnitudes and asymmetric/shifted magnitude errors from fluxes.
+
+    Useful for low signal-to-noise ratio (SNR) values to prevent log10 domain errors
+    when computing upper error bounds.
+    """
     f_safe = np.maximum(flux, 1e-5)
     m0 = ms + 2.5*np.log10(fs)
     mag = m0 - 2.5*np.log10(f_safe)
@@ -336,6 +363,7 @@ def calc_shifted_mag(flux, flux_err, ms, fs):
     return mag, mag_err
 
 def lb2rd(l, b):
+    """Convert Galactic coordinates (l, b) to Equatorial ICRS coordinates (RA, Dec)."""
     lb = SkyCoord(l, b, frame='galactic', unit=(u.deg, u.deg))
     return lb.icrs.ra.deg, lb.icrs.dec.deg
 
@@ -1044,38 +1072,35 @@ def main():
             meta_buffer.append(meta_row)
 
             event_dfs = []
-            is_glitched = False
+            should_plot = bool(args.sanity_plots_dir and _HAVE_MPL and (args.max_sanity_plots is None or sanity_plot_count < args.max_sanity_plots))
+
             for filt_name, lc_filt in lc.groupby("filt"):
                 lc_filt = lc_filt.copy().reset_index(drop=True)
                 fs1, fs2, ms1 = lc_params["fs1"][filt_name], lc_params["fs2"][filt_name], lc_params["mag_src1"][filt_name]
                 m0 = ms1 + 2.5*np.log10(fs1)
-                lc_filt["m0"], lc_filt["fs1"] = m0, fs1
-                h_filt = {"F146": "W146", "F087": "Z087", "F213": "K213"}.get(filt_name)
-                m_lens = event[f"Lens_{h_filt}"] if h_filt and f"Lens_{h_filt}" in event else np.nan
-                lc_filt["mag_lens"] = m_lens
-                if lc["measured_relative_flux"].min() < 0:
-                    lc_filt["mag_novar"], lc_filt["mag_err_novar"] = calc_shifted_mag(lc_filt["measured_relative_flux"], lc_filt["measured_relative_flux_error"], ms1, fs1)
-                else:
-                    lc_filt["mag_novar"], lc_filt["mag_err_novar"] = calc_mag(lc_filt["measured_relative_flux"], lc_filt["measured_relative_flux_error"], ms1, fs1)
-                if "true_relative_flux" in lc_filt.columns:
-                    lc_filt["true_mag"] = ms1 + 2.5 * np.log10(fs1) - 2.5 * np.log10(np.maximum(lc_filt["true_relative_flux"], 1e-5))
                 scale_uJy = 3.631e9 * 10**(-m0 / 2.5)
+                
                 lc_filt["flux_uJy"] = scale_uJy * lc_filt["measured_relative_flux"].values
                 lc_filt["flux_err_uJy"] = scale_uJy * lc_filt["measured_relative_flux_error"].values
                 if "true_relative_flux" in lc_filt.columns:
                     lc_filt["true_flux_uJy"] = scale_uJy * lc_filt["true_relative_flux"].values
                 else:
                     lc_filt["true_flux_uJy"] = np.nan
-                lc_filt["mag"], lc_filt["mag_err"] = calc_mag(lc_filt["measured_relative_flux"], lc_filt["measured_relative_flux_error"], ms1, fs1)
-                is_glitched = bool((lc_filt["saturation_flag"] > 0).any()) if "saturation_flag" in lc_filt.columns else False
+                
+                # Calculate magnitude helpers only if we are generating diagnostic plots
+                if should_plot:
+                    lc_filt["m0"] = m0
+                    if "true_relative_flux" in lc_filt.columns:
+                        lc_filt["true_mag"] = ms1 + 2.5 * np.log10(fs1) - 2.5 * np.log10(np.maximum(lc_filt["true_relative_flux"], 1e-5))
+                
                 lc_filt.rename(columns={"BJD": "bjd", "parallax_shift_x": "obs_x", "parallax_shift_y": "obs_y", "parallax_shift_z": "obs_z"}, inplace=True)
-                if "saturation_flag" not in lc_filt.columns: lc_filt["saturation_flag"] = np.nan
+                if "saturation_flag" not in lc_filt.columns: 
+                    lc_filt["saturation_flag"] = np.nan
                 event_dfs.append(lc_filt)
             
             if event_dfs:
                 combined_event_df = pd.concat(event_dfs, ignore_index=True)
-                combined_event_df["is_glitched"] = is_glitched
-                if args.sanity_plots_dir and _HAVE_MPL and (args.max_sanity_plots is None or sanity_plot_count < args.max_sanity_plots):
+                if should_plot:
                     make_sanity_plot(anon_name, os.path.basename(lc_full_path), combined_event_df, args.sanity_plots_dir)
                     sanity_plot_count += 1
                 
