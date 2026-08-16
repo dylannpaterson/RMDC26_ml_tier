@@ -195,6 +195,16 @@ def normalize_and_write_headers(src_path, dst_path):
 # Constants
 FILTERS = ["F146", "F087", "F213"]
 OBS_TO_FILT = {0: "F146", 1: "F087", 2: "F213", 3: "F146", 4: "F087", 5: "F213"}
+ENCIRCLED_ENERGY = {
+    "F062": 0.7905675,
+    "F087": 0.77562064,
+    "F106": 0.739126,
+    "F129": 0.6644769,
+    "F146": 0.64787585,
+    "F158": 0.6039329,
+    "F184": 0.5208933,
+    "F213": 0.64783967,
+}
 leff_2MASS_Ks = 2.152164
 leff_Roman = {'F087': 0.86339, 'F146': 1.30138, 'F213': 2.111687}
 
@@ -406,7 +416,8 @@ def make_sanity_plot(anon_name, original_name, combined_df, plot_dir):
         params = SCATTER_PARAMS.get(filt, {"s": 2, "alpha": 0.15})
         
         m0_filt = grp["m0"].iloc[0] if "m0" in grp.columns else np.nan
-        scale_uJy = 3.631e9 * 10**(-m0_filt / 2.5) if np.isfinite(m0_filt) else 1.0
+        ee = ENCIRCLED_ENERGY.get(filt, 1.0)
+        scale_uJy = 3.631e9 * 10**(-m0_filt / 2.5) * ee if np.isfinite(m0_filt) else 1.0
 
         for ax_lc in [ax_full_lc, ax_zoom_lc, ax_anom_lc]:
             if "flux_uJy" in grp.columns:
@@ -688,11 +699,11 @@ def main():
                 except Exception as e:
                     print(f"Warning: Failed to read HDF5 schema from {hdf_p}: {e}")
     
-    master_meta_cols.update(['name', 'event_id', 'sim_label', 'extinction_F146', 'extinction_F087', 'extinction_F213'])
+    master_meta_cols.update(['name', 'event_id', 'sim_label', 'is_out_of_season', 'extinction_F146', 'extinction_F087', 'extinction_F213'])
     
     if meta_cols_to_keep:
         # Use the order from the whitelist file instead of alphabetical sorting
-        dynamic_cols = ['name', 'event_id', 'sim_label', 'extinction_F146', 'extinction_F087', 'extinction_F213']
+        dynamic_cols = ['name', 'event_id', 'sim_label', 'is_out_of_season', 'extinction_F146', 'extinction_F087', 'extinction_F213']
         
         # Start with whitelist order, but only keep columns that actually exist in the data
         ordered_cols = [c for c in meta_cols_to_keep if c in master_meta_cols]
@@ -1053,7 +1064,7 @@ def main():
 
             # Apply explicit column filtering if requested
             if meta_cols_to_keep:
-                dynamic_cols = {'name', 'event_id', 'sim_label', 'extinction_F146', 'extinction_F087', 'extinction_F213'}
+                dynamic_cols = {'name', 'event_id', 'sim_label', 'is_out_of_season', 'extinction_F146', 'extinction_F087', 'extinction_F213'}
                 current_cols = meta_row.index.tolist()
                 keep_list = [col for col in current_cols if col in meta_cols_to_keep or col in dynamic_cols]
                 meta_row = meta_row[keep_list]
@@ -1078,7 +1089,9 @@ def main():
                 lc_filt = lc_filt.copy().reset_index(drop=True)
                 fs1, fs2, ms1 = lc_params["fs1"][filt_name], lc_params["fs2"][filt_name], lc_params["mag_src1"][filt_name]
                 m0 = ms1 + 2.5*np.log10(fs1)
-                scale_uJy = 3.631e9 * 10**(-m0 / 2.5)
+                # Catalog magnitudes describe total flux; convert the simulated aperture flux using EE.
+                ee = ENCIRCLED_ENERGY.get(filt_name, 1.0)
+                scale_uJy = 3.631e9 * 10**(-m0 / 2.5) * ee
                 
                 lc_filt["flux_uJy"] = scale_uJy * lc_filt["measured_relative_flux"].values
                 lc_filt["flux_err_uJy"] = scale_uJy * lc_filt["measured_relative_flux_error"].values
