@@ -33,30 +33,23 @@ def main():
 
     print("Querying Hugging Face dataset directly...")
 
-    # Fetch total rows using direct Parquet metadata queries to avoid downloading large files
-    print("Fetching dataset split row counts from Parquet metadata footers...")
-    try:
-        n_obs = con.execute(f"SELECT SUM(row_group_num_rows) FROM (SELECT DISTINCT file_name, row_group_id, row_group_num_rows FROM parquet_metadata('{obs_p}'))").fetchone()[0]
-    except Exception as e:
-        print(f"Warning: Failed to fetch observations count via parquet_metadata: {e}")
-        n_obs = 30187680
-
+    # This example loads the small metadata and epoch tables, not the huge
+    # observations table.
     try:
         n_events = con.execute(f"SELECT COUNT(*) FROM '{meta_p}'").fetchone()[0]
     except Exception as e:
         print(f"Warning: Failed to fetch metadata count: {e}")
-        n_events = 610
+        n_events = 377999
 
     try:
         n_epochs = con.execute(f"SELECT COUNT(*) FROM '{epoch_p}'").fetchone()[0]
     except Exception as e:
         print(f"Warning: Failed to fetch epochs count: {e}")
-        n_epochs = 98973
+        n_epochs = 98974
 
     # --- 1. Load Parquet Files Info ---
     print("Running Example 1...")
     out_1 = (
-        f"Observations : {n_obs:,} rows\n"
         f"Metadata     : {n_events:,} rows\n"
         f"Epochs       : {n_epochs:,} rows"
     )
@@ -123,11 +116,11 @@ def main():
     """).df()
     out_4 = weights_summary.to_string(index=False)
 
-    # --- Update README.md ---
-    print("\nUpdating README.md...")
-    readme_path = "README.md"
+    # --- Update dataset card ---
+    print("\nUpdating DATASET_CARD.md...")
+    readme_path = "DATASET_CARD.md"
     if not os.path.exists(readme_path):
-        print("Error: README.md not found.")
+        print("Error: DATASET_CARD.md not found.")
         return
 
     with open(readme_path, "r") as f:
@@ -153,7 +146,7 @@ def main():
     with open(readme_path, "w") as f:
         f.write(content)
 
-    print("README.md successfully updated with exact Hugging Face values!")
+    print("DATASET_CARD.md successfully updated with exact Hugging Face values!")
 
 if __name__ == "__main__":
     main()

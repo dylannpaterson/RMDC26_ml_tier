@@ -4,6 +4,8 @@ import glob
 import h5py
 import yaml
 import pandas as pd
+import numpy as np
+
 
 def main():
     config_path = "ml_sims.yaml"
@@ -35,39 +37,47 @@ def main():
         # 1. Load HDF5 Metadata Keys
         hdf5_keys = set()
         hdf5_rows_total = 0
-        
+        hdf5_inf_count = 0
+
         for hdf5_path in hdf5_paths:
             if not os.path.exists(hdf5_path):
                 print(f"  [Warning] HDF5 file not found: {hdf5_path}")
                 continue
                 
             try:
-                with h5py.File(hdf5_path, "r") as f:
-                    main_key = None
-                    for k in ['Event', 'Events', sim_name]:
-                        if k in f:
-                            main_key = k
-                            break
-                    if main_key is None:
-                        main_key = list(f.keys())[0]
-                        
-                    data = f[main_key][:]
-                    df = pd.DataFrame(data)
-                    hdf5_rows_total += len(df)
-                    
-                    id_cols = [c for c in ['SubRun', 'Field', 'EventID'] if c in df.columns]
-                    if len(id_cols) == 3:
-                        keys = set(zip(
-                            df['SubRun'].astype(int), 
-                            df['Field'].astype(int), 
-                            df['EventID'].astype(int)
-                        ))
-                        hdf5_keys.update(keys)
+                # Try reading with pandas using key 'out' which is standard
+                try:
+                    df = pd.read_hdf(hdf5_path, 'out')
+                except Exception:
+                    # Fallback to checking keys in HDF5 store
+                    with pd.HDFStore(hdf5_path, mode='r') as store:
+                        keys = store.keys()
+                        if keys:
+                            df = store[keys[0]]
+                        else:
+                            raise ValueError("No keys found in HDF5 store.")
+
+                hdf5_rows_total += len(df)
+
+                # Count np.inf in planet q column
+                planet_q_col = next((c for c in ['Planet_0_q', 'Planet_q'] if c in df.columns), None)
+                if planet_q_col:
+                    hdf5_inf_count += (df[planet_q_col] == np.inf).sum()
+
+                id_cols = [c for c in ['SubRun', 'Field', 'EventID'] if c in df.columns]
+                if len(id_cols) == 3:
+                    keys = set(zip(
+                        df['SubRun'].astype(int),
+                        df['Field'].astype(int),
+                        df['EventID'].astype(int)
+                    ))
+                    hdf5_keys.update(keys)
             except Exception as e:
                 print(f"  [Error] Failed to read HDF5 {hdf5_path}: {e}")
 
         print(f"  Total rows in HDF5: {hdf5_rows_total:,}")
         print(f"  Unique event keys in HDF5: {len(hdf5_keys):,}")
+        print(f"  Planet q np.inf rows in HDF5: {hdf5_inf_count:,}")
 
         # 2. Load disk .lc files
         lc_keys = set()
@@ -82,17 +92,13 @@ def main():
             
             for p in lc_files:
                 base = os.path.basename(p)
-                # Extract numbers from filename (e.g. "GULLS_1_2_1001.lc")
-                parts = []
-                for term in base.replace(".lc", "").split("_"):
+                base_fn = base.split('.', 1)[0]
+                parts = base_fn.split('_')
+                if len(parts) >= 3:
                     try:
-                        parts.append(int(term))
+                        lc_keys.add((int(parts[-3]), int(parts[-2]), int(parts[-1])))
                     except ValueError:
                         pass
-                
-                # The last 3 numbers are SubRun, Field, EventID
-                if len(parts) >= 3:
-                    lc_keys.add((parts[-3], parts[-2], parts[-1]))
 
         print(f"  Total .lc files on disk: {lc_files_found:,}")
         print(f"  Unique event keys parsed from filenames: {len(lc_keys):,}")
@@ -109,6 +115,7 @@ def main():
         results.append({
             "Simulation": sim_name,
             "HDF5 Rows": hdf5_rows_total,
+            "Planet q Inf": hdf5_inf_count,
             "Disk LC Files": lc_files_found,
             "Matched (Both)": both,
             "Missing on Disk": only_hdf5,

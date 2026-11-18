@@ -20,6 +20,7 @@ tE_ref
 tE_helio
 u0lens1
 rho
+alpha
 piE
 piEE
 piEN
@@ -31,6 +32,10 @@ ra_deg
 dec_deg
 galactic_l
 galactic_b
+murel_helio_alpha
+murel_helio_delta
+murel_helio_l
+murel_helio_b
 
 # Source Flux Fractions (Roman)
 fs_F146
